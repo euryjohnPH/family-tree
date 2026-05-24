@@ -1,0 +1,1295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Family Tree Builder</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"
+  integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H"
+  crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"
+  integrity="sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk"
+  crossorigin="anonymous"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --c-parent:#3B82F6;--c-child:#10B981;--c-sibling:#8B5CF6;--c-spouse:#EF4444;
+  --c-bg:#F1F5F9;--c-toolbar:#0F172A;--c-card:#FFFFFF;--c-border:#E2E8F0;
+  --radius:12px;--shadow:0 4px 20px rgba(0,0,0,.12);
+}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--c-bg);overflow:hidden;height:100vh;user-select:none}
+
+/* ── TOOLBAR ─────────────────────────────── */
+#toolbar{
+  position:fixed;top:0;left:0;right:0;height:58px;background:var(--c-toolbar);
+  display:flex;align-items:center;padding:0 16px;gap:8px;z-index:1000;
+  box-shadow:0 2px 12px rgba(0,0,0,.4)
+}
+#toolbar h1{color:#fff;font-size:17px;font-weight:700;white-space:nowrap;margin-right:4px;display:flex;align-items:center;gap:6px}
+.tb-divider{width:1px;height:28px;background:rgba(255,255,255,.15);margin:0 2px;flex-shrink:0}
+.btn{
+  padding:7px 14px;border:none;border-radius:7px;cursor:pointer;
+  font-size:13px;font-weight:600;transition:.15s;display:flex;align-items:center;gap:5px;
+  white-space:nowrap;line-height:1
+}
+.btn-primary{background:#3B82F6;color:#fff}.btn-primary:hover{background:#2563EB}
+.btn-ghost{background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.15)}.btn-ghost:hover{background:rgba(255,255,255,.2)}
+.btn-danger{background:#EF4444;color:#fff}.btn-danger:hover{background:#DC2626}
+.btn:disabled{opacity:.35;cursor:not-allowed!important}
+.btn-icon{width:32px;height:32px;padding:0;justify-content:center;font-size:15px}
+
+/* ── CANVAS ──────────────────────────────── */
+#viewport{position:fixed;top:58px;left:0;right:0;bottom:0;overflow:hidden;cursor:grab}
+#viewport.grabbing{cursor:grabbing}
+#viewport.connecting{cursor:crosshair}
+#world{position:absolute;width:6000px;height:6000px;transform-origin:0 0}
+#grid-bg{
+  position:absolute;inset:0;
+  background-image:radial-gradient(circle,#CBD5E1 1.2px,transparent 1.2px);
+  background-size:28px 28px
+}
+#conn-svg{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+#conn-svg path{pointer-events:stroke;cursor:pointer}
+
+/* ── MEMBER CARD ─────────────────────────── */
+.card{
+  position:absolute;width:196px;background:#fff;border-radius:var(--radius);
+  box-shadow:0 2px 12px rgba(0,0,0,.1);cursor:move;border:2.5px solid transparent;
+  transition:box-shadow .2s,border-color .15s
+}
+.card:hover{box-shadow:0 6px 24px rgba(0,0,0,.18)}
+.card.sel{border-color:#FBBF24;box-shadow:0 0 0 3px rgba(251,191,36,.25),0 6px 24px rgba(0,0,0,.18)}
+.card.src{border-color:#EF4444;animation:pulse-red 1s infinite}
+.card.tgt-hover{border-color:#10B981;box-shadow:0 0 0 3px rgba(16,185,129,.25)}
+@keyframes pulse-red{0%,100%{box-shadow:0 0 0 3px rgba(239,68,68,.3)}50%{box-shadow:0 0 0 6px rgba(239,68,68,.1)}}
+.card-stripe{height:7px;border-radius:9px 9px 0 0}
+.stripe-parent{background:var(--c-parent)}.stripe-child{background:var(--c-child)}
+.stripe-sibling{background:var(--c-sibling)}.stripe-spouse{background:var(--c-spouse)}
+/* backward compat for old data */
+.stripe-partner{background:var(--c-spouse)}
+.card-avatar-wrap{position:relative;display:flex;justify-content:center;padding:10px 0 2px}
+.card-avatar{
+  width:62px;height:62px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  font-weight:700;color:#fff;overflow:hidden;flex-shrink:0;flex-direction:column;gap:1px
+}
+.card-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.av-m{background:linear-gradient(135deg,#3B82F6,#1D4ED8)}
+.av-f{background:linear-gradient(135deg,#EC4899,#BE185D)}
+.av-o{background:linear-gradient(135deg,#8B5CF6,#6D28D9)}
+.av-init{font-size:21px;line-height:1;font-weight:700}
+.av-sym{font-size:12px;line-height:1;opacity:.92}
+.gender-pip{
+  position:absolute;bottom:-1px;right:calc(50% - 38px);
+  width:17px;height:17px;border-radius:50%;border:2.5px solid #fff;
+  display:flex;align-items:center;justify-content:center;
+  font-size:9px;color:#fff;font-weight:700;line-height:1
+}
+.pip-m{background:#3B82F6}.pip-f{background:#EC4899}.pip-o{background:#8B5CF6}
+.card-body{padding:2px 11px 6px;text-align:center}
+.card-name{font-size:14px;font-weight:700;color:#0F172A;margin-bottom:3px;word-break:break-word}
+.role-badge{
+  display:inline-block;padding:2px 9px;border-radius:20px;font-size:10px;
+  font-weight:700;color:#fff;margin-bottom:3px
+}
+.badge-parent{background:var(--c-parent)}.badge-child{background:var(--c-child)}
+.badge-sibling{background:var(--c-sibling)}.badge-spouse{background:var(--c-spouse)}
+.badge-partner{background:var(--c-spouse)}
+.card-bday{font-size:10px;color:#94A3B8;margin-bottom:3px}
+.card-bio{font-size:10px;color:#64748B;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-bottom:4px;text-align:left}
+.card-actions{display:flex;gap:3px;padding:6px 10px;border-top:1px solid #F1F5F9;justify-content:center}
+.ca-btn{
+  padding:3px 7px;border:none;border-radius:5px;cursor:pointer;font-size:10px;
+  font-weight:600;transition:.15s;pointer-events:all
+}
+.ca-edit{background:#EFF6FF;color:#3B82F6}.ca-edit:hover{background:#3B82F6;color:#fff}
+.ca-add{background:#F0FDF4;color:#10B981}.ca-add:hover{background:#10B981;color:#fff}
+.ca-link{background:#F5F3FF;color:#8B5CF6}.ca-link:hover{background:#8B5CF6;color:#fff}
+.ca-del{background:#FEF2F2;color:#EF4444}.ca-del:hover{background:#EF4444;color:#fff}
+
+/* ── MODAL ───────────────────────────────── */
+.modal-mask{
+  position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;
+  justify-content:center;z-index:2000;backdrop-filter:blur(3px)
+}
+.modal{
+  background:#fff;border-radius:16px;padding:26px;width:500px;max-width:95vw;
+  max-height:92vh;overflow-y:auto;box-shadow:0 24px 64px rgba(0,0,0,.3)
+}
+.modal-hd{font-size:19px;font-weight:700;color:#0F172A;margin-bottom:20px;display:flex;align-items:center;gap:8px}
+.frow{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:5px}
+.fg label .req{color:#EF4444;margin-left:2px}
+.fg input,.fg select,.fg textarea{
+  width:100%;padding:9px 11px;border:2px solid var(--c-border);border-radius:8px;
+  font-size:13px;font-family:inherit;transition:.15s;background:#fff;color:#0F172A
+}
+.fg input:focus,.fg select:focus,.fg textarea:focus{outline:none;border-color:#3B82F6}
+.fg textarea{resize:vertical;min-height:75px}
+.photo-drop{
+  border:2px dashed var(--c-border);border-radius:8px;padding:16px;
+  text-align:center;cursor:pointer;transition:.15s
+}
+.photo-drop:hover{border-color:#3B82F6;background:#EFF6FF}
+#photo-prev{width:72px;height:72px;border-radius:50%;object-fit:cover;display:none;margin:0 auto 8px}
+.modal-ft{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
+.btn-cancel{padding:9px 18px;border:2px solid var(--c-border);border-radius:8px;background:#fff;cursor:pointer;font-size:13px;font-weight:600;color:#64748B;transition:.15s}
+.btn-cancel:hover{background:#F8FAFC}
+.btn-save{padding:9px 22px;border:none;border-radius:8px;background:#3B82F6;color:#fff;cursor:pointer;font-size:13px;font-weight:700;transition:.15s}
+.btn-save:hover{background:#2563EB}
+
+/* ── CONNECT BANNER ──────────────────────── */
+#conn-banner{
+  position:fixed;top:68px;left:50%;transform:translateX(-50%);
+  background:#EF4444;color:#fff;padding:9px 20px;border-radius:20px;
+  font-size:13px;font-weight:600;z-index:1500;display:none;
+  box-shadow:0 4px 14px rgba(239,68,68,.45)
+}
+
+/* ── ZOOM CONTROLS ───────────────────────── */
+#zoom-ctrl{position:fixed;bottom:22px;left:18px;display:flex;flex-direction:column;gap:6px;z-index:1000}
+.z-btn{
+  width:38px;height:38px;border:none;border-radius:8px;background:#fff;
+  box-shadow:0 2px 8px rgba(0,0,0,.14);cursor:pointer;font-size:18px;display:flex;
+  align-items:center;justify-content:center;transition:.15s;color:#334155
+}
+.z-btn:hover{background:#F1F5F9;box-shadow:0 4px 12px rgba(0,0,0,.2)}
+#zoom-label{text-align:center;font-size:11px;font-weight:700;color:#64748B;background:#fff;padding:3px 6px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.14)}
+
+/* ── LEGEND ──────────────────────────────── */
+#legend{
+  position:fixed;bottom:22px;left:50%;transform:translateX(-50%);
+  background:#fff;border-radius:10px;padding:9px 14px;display:flex;gap:14px;
+  box-shadow:0 2px 10px rgba(0,0,0,.1);z-index:1000
+}
+.leg-item{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:#475569}
+.leg-dot{width:11px;height:11px;border-radius:50%;flex-shrink:0}
+
+/* ── TOASTS ──────────────────────────────── */
+#toasts{position:fixed;bottom:22px;right:18px;z-index:4000;display:flex;flex-direction:column;gap:7px;pointer-events:none}
+.toast{
+  background:#0F172A;color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;
+  box-shadow:0 4px 14px rgba(0,0,0,.3);pointer-events:none;
+  animation:t-in .25s ease,t-out .3s ease 2.7s forwards
+}
+.toast.ok{border-left:4px solid #10B981}.toast.err{border-left:4px solid #EF4444}.toast.info{border-left:4px solid #3B82F6}
+@keyframes t-in{from{transform:translateX(80px);opacity:0}to{transform:translateX(0);opacity:1}}
+@keyframes t-out{to{opacity:0;transform:translateX(16px)}}
+
+/* ── EMPTY STATE ─────────────────────────── */
+#empty{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;color:#94A3B8;pointer-events:none;transition:opacity .3s}
+#empty h3{font-size:18px;margin-bottom:6px;color:#64748B}
+#empty p{font-size:13px}
+
+/* ── CONFIRM DIALOG ──────────────────────── */
+.confirm-mask{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:3500}
+.confirm-box{background:#fff;border-radius:14px;padding:24px;max-width:340px;width:90%;text-align:center;box-shadow:0 16px 48px rgba(0,0,0,.25)}
+.confirm-box h3{font-size:17px;font-weight:700;color:#0F172A;margin-bottom:10px}
+.confirm-box p{font-size:13px;color:#64748B;margin-bottom:20px;line-height:1.5}
+.confirm-ft{display:flex;gap:10px;justify-content:center}
+
+/* ── CONN CONTEXT MENU ────────────────────── */
+.cmenu{position:fixed;background:#fff;border-radius:9px;box-shadow:0 6px 24px rgba(0,0,0,.2);z-index:3000;overflow:hidden;min-width:170px;border:1px solid var(--c-border)}
+.cmenu-item{padding:10px 16px;cursor:pointer;font-size:13px;font-weight:500;transition:.12s}
+.cmenu-item:hover{background:#F8FAFC}
+.cmenu-item.danger{color:#EF4444}.cmenu-item.danger:hover{background:#FEF2F2}
+
+/* ── WELCOME ─────────────────────────────── */
+#welcome{position:fixed;inset:0;background:rgba(15,23,42,.7);display:flex;align-items:center;justify-content:center;z-index:9000;backdrop-filter:blur(6px)}
+.wcard{background:#fff;border-radius:20px;padding:36px;max-width:540px;width:92%;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+.wcard h2{font-size:26px;font-weight:800;color:#0F172A;margin-bottom:10px}
+.wcard>p{color:#64748B;line-height:1.6;margin-bottom:22px;font-size:14px}
+.wsteps{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:24px;text-align:left}
+.wstep{background:#F8FAFC;border-radius:10px;padding:13px}
+.wstep-icon{font-size:22px;margin-bottom:6px}
+.wstep h4{font-size:12px;font-weight:700;color:#0F172A;margin-bottom:3px}
+.wstep p{font-size:11px;color:#94A3B8;line-height:1.4}
+</style>
+</head>
+<body>
+
+<!-- TOOLBAR -->
+<div id="toolbar">
+  <h1><span style="font-size:22px">🌳</span> Family Tree Builder</h1>
+  <div class="tb-divider"></div>
+  <button class="btn btn-primary" onclick="openAddModal()">+ Add Member</button>
+  <div class="tb-divider"></div>
+  <button class="btn btn-ghost btn-icon" id="undo-btn" onclick="undo()" title="Undo (Ctrl+Z)" disabled>↩</button>
+  <button class="btn btn-ghost btn-icon" id="redo-btn" onclick="redo()" title="Redo (Ctrl+Y)" disabled>↪</button>
+  <div class="tb-divider"></div>
+  <button class="btn btn-ghost" onclick="autoLayout()" title="Arrange cards by generation: grandparents → parents → children">⚡ Auto Layout</button>
+  <div class="tb-divider"></div>
+  <button class="btn btn-ghost" onclick="exportPNG()">📷 PNG</button>
+  <button class="btn btn-ghost" onclick="exportPDF()">📄 PDF</button>
+  <div class="tb-divider" style="margin-left:auto"></div>
+  <button class="btn btn-ghost btn-icon" onclick="resetView()" title="Reset view">⊙</button>
+  <button class="btn btn-ghost btn-icon" onclick="confirmClear()" title="Clear all" style="color:#FCA5A5">🗑</button>
+</div>
+
+<!-- CONNECT BANNER -->
+<div id="conn-banner">🔗 Click another card to connect — <strong>Esc</strong> to cancel</div>
+
+<!-- CANVAS VIEWPORT -->
+<div id="viewport">
+  <div id="world">
+    <div id="grid-bg"></div>
+    <svg id="conn-svg"></svg>
+  </div>
+</div>
+
+<!-- EMPTY STATE -->
+<div id="empty">
+  <div style="font-size:60px;margin-bottom:14px">🌳</div>
+  <h3>Your family tree is empty</h3>
+  <p>Click <strong>+ Add Member</strong> to get started</p>
+</div>
+
+<!-- ZOOM CONTROLS -->
+<div id="zoom-ctrl">
+  <button class="z-btn" onclick="zoomIn()" title="Zoom in">+</button>
+  <div id="zoom-label">100%</div>
+  <button class="z-btn" onclick="zoomOut()" title="Zoom out">−</button>
+</div>
+
+<!-- LEGEND -->
+<div id="legend">
+  <div class="leg-item"><div class="leg-dot" style="background:#3B82F6"></div>Parent</div>
+  <div class="leg-item"><div class="leg-dot" style="background:#10B981"></div>Child</div>
+  <div class="leg-item"><div class="leg-dot" style="background:#8B5CF6"></div>Sibling</div>
+  <div class="leg-item"><div class="leg-dot" style="background:#EF4444"></div>Spouse</div>
+</div>
+
+<!-- TOASTS -->
+<div id="toasts"></div>
+
+<!-- ADD/EDIT MODAL -->
+<div id="modal-mask" class="modal-mask" style="display:none" onclick="handleMaskClick(event)">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="modal-hd"><span id="modal-icon">👤</span><span id="modal-title">Add Family Member</span></div>
+    <div class="fg">
+      <label>Photo</label>
+      <div class="photo-drop" id="photo-drop" onclick="document.getElementById('photo-file').click()">
+        <img id="photo-prev" src="" alt="preview"/>
+        <div id="photo-hint">
+          <div style="font-size:28px;margin-bottom:6px">📷</div>
+          <div style="font-size:12px;color:#94A3B8">Click to upload a photo (optional)</div>
+        </div>
+      </div>
+      <input type="file" id="photo-file" accept="image/*" style="display:none" onchange="handlePhoto(event)">
+    </div>
+    <div class="frow">
+      <div class="fg">
+        <label>Name <span class="req">*</span></label>
+        <input type="text" id="f-name" placeholder="Full name" autocomplete="off"/>
+      </div>
+      <div class="fg">
+        <label>Gender <span class="req">*</span></label>
+        <select id="f-gender">
+          <option value="m">Male</option>
+          <option value="f">Female</option>
+          <option value="o">Other / Prefer not to say</option>
+        </select>
+      </div>
+      <div class="fg">
+        <label>Family Role <span class="req">*</span></label>
+        <select id="f-role">
+          <option value="parent">Parent</option>
+          <option value="child">Child</option>
+          <option value="sibling">Sibling</option>
+          <option value="spouse">Spouse</option>
+        </select>
+      </div>
+      <div class="fg">
+        <label>Birthday</label>
+        <input type="date" id="f-bday"/>
+      </div>
+    </div>
+    <div class="fg">
+      <label>Bio / Notes</label>
+      <textarea id="f-bio" placeholder="A short description, notable facts, or memories…"></textarea>
+    </div>
+    <div class="modal-ft">
+      <button class="btn-cancel" onclick="closeModal()">Cancel</button>
+      <button class="btn-save" onclick="saveMember()">Save Member</button>
+    </div>
+  </div>
+</div>
+
+<!-- WELCOME MODAL -->
+<div id="welcome">
+  <div class="wcard">
+    <div style="font-size:52px;margin-bottom:12px">🌳</div>
+    <h2>Family Tree Builder</h2>
+    <p>Create an interactive family tree — add members, map relationships, and export for presentations or printing.</p>
+    <div class="wsteps">
+      <div class="wstep"><div class="wstep-icon">➕</div><h4>Add Members</h4><p>Click "Add Member" to create cards with photos and details</p></div>
+      <div class="wstep"><div class="wstep-icon">🔗</div><h4>Link Relationships</h4><p>Use "Link" on a card to connect it to another member</p></div>
+      <div class="wstep"><div class="wstep-icon">🖱️</div><h4>Drag & Arrange</h4><p>Drag cards freely, pan canvas by dragging the background</p></div>
+      <div class="wstep"><div class="wstep-icon">📤</div><h4>Export</h4><p>Download as PNG for presentations or PDF for printing</p></div>
+    </div>
+    <button class="btn btn-primary" style="font-size:15px;padding:11px 30px" onclick="closeWelcome()">Get Started</button>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════
+let S = { members:{}, conns:[] };   // live state
+let vx=0, vy=0, vscale=1;           // viewport
+let mode='normal';                  // 'normal' | 'connecting'
+let connSrc=null;                   // id being connected from
+let editId=null;                    // id being edited (null = add)
+let relParentId=null;               // auto-connect parent when adding
+let curPhoto=null;                  // base64 photo in modal
+let hist=[], hIdx=-1;               // undo/redo
+let dragId=null, dragRef={};        // dragging
+let panning=false, panRef={};       // panning
+
+// DOM shortcuts
+const viewport = document.getElementById('viewport');
+const world    = document.getElementById('world');
+const svg      = document.getElementById('conn-svg');
+
+// ═══════════════════════════════════════════
+// PERSISTENCE
+// ═══════════════════════════════════════════
+function save(){
+  try{ localStorage.setItem('ftree', JSON.stringify({S,vx,vy,vscale})); }catch(e){}
+}
+function load(){
+  try{
+    const d=JSON.parse(localStorage.getItem('ftree')||'null');
+    if(d){
+      S=d.S||{members:{},conns:[]};
+      vx=d.vx||0;vy=d.vy||0;vscale=d.vscale||1;
+      // Migrate old 'partner' → 'spouse'
+      Object.values(S.members).forEach(m=>{ if(m.role==='partner') m.role='spouse'; });
+      S.conns.forEach(c=>{ if(c.label==='partner') c.label='spouse'; });
+    }
+    return d&&Object.keys(S.members).length>0;
+  }catch(e){return false;}
+}
+
+// ═══════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════
+(function init(){
+  const hadData=load();
+  if(hadData){
+    document.getElementById('welcome').style.display='none';
+    renderAll();
+  }
+  applyView();
+  updateEmpty();
+  updateUndoRedo();
+})();
+
+// ═══════════════════════════════════════════
+// VIEW – PAN & ZOOM
+// ═══════════════════════════════════════════
+function applyView(){
+  world.style.transform=`translate(${vx}px,${vy}px) scale(${vscale})`;
+  document.getElementById('zoom-label').textContent=Math.round(vscale*100)+'%';
+}
+function zoomIn(){ setZoom(vscale*1.2); }
+function zoomOut(){ setZoom(vscale/1.2); }
+function setZoom(s,cx,cy){
+  const old=vscale;
+  vscale=Math.max(.15,Math.min(2.5,s));
+  if(cx!=null){
+    vx=cx-(cx-vx)*(vscale/old);
+    vy=cy-(cy-vy)*(vscale/old);
+  }
+  applyView(); save();
+}
+function resetView(){ vx=0;vy=0;vscale=1;applyView();save(); }
+
+viewport.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const r=viewport.getBoundingClientRect();
+  setZoom(vscale*(e.deltaY>0?.9:1.1), e.clientX-r.left, e.clientY-r.top);
+},{passive:false});
+
+// Touch pinch-zoom
+let lastTouchDist=null;
+viewport.addEventListener('touchstart',e=>{
+  if(e.touches.length===2){
+    const dx=e.touches[0].clientX-e.touches[1].clientX;
+    const dy=e.touches[0].clientY-e.touches[1].clientY;
+    lastTouchDist=Math.hypot(dx,dy);
+  }
+},{passive:true});
+viewport.addEventListener('touchmove',e=>{
+  if(e.touches.length===2){
+    const dx=e.touches[0].clientX-e.touches[1].clientX;
+    const dy=e.touches[0].clientY-e.touches[1].clientY;
+    const dist=Math.hypot(dx,dy);
+    if(lastTouchDist){
+      const cx=(e.touches[0].clientX+e.touches[1].clientX)/2;
+      const cy=(e.touches[0].clientY+e.touches[1].clientY)/2;
+      const r=viewport.getBoundingClientRect();
+      setZoom(vscale*(dist/lastTouchDist),cx-r.left,cy-r.top);
+    }
+    lastTouchDist=dist;
+  }
+},{passive:true});
+viewport.addEventListener('touchend',()=>lastTouchDist=null,{passive:true});
+
+// Pan (background click)
+viewport.addEventListener('mousedown',e=>{
+  if(e.target===viewport||e.target===world||e.target.id==='grid-bg'||
+     e.target===svg||e.target.tagName==='svg'){
+    if(mode==='connecting'){ cancelConnect(); return; }
+    panning=true;
+    panRef={sx:e.clientX-vx, sy:e.clientY-vy};
+    viewport.classList.add('grabbing');
+    e.preventDefault();
+  }
+});
+document.addEventListener('mousemove',e=>{
+  if(panning){ vx=e.clientX-panRef.sx; vy=e.clientY-panRef.sy; applyView(); }
+  if(dragId){
+    const dx=(e.clientX-dragRef.mx)/vscale;
+    const dy=(e.clientY-dragRef.my)/vscale;
+    S.members[dragId].x=dragRef.cx+dx;
+    S.members[dragId].y=dragRef.cy+dy;
+    const el=card(dragId);
+    if(el){ el.style.left=S.members[dragId].x+'px'; el.style.top=S.members[dragId].y+'px'; }
+    drawConns();
+  }
+});
+document.addEventListener('mouseup',e=>{
+  if(panning){ panning=false; viewport.classList.remove('grabbing'); save(); }
+  if(dragId){ pushHist(); dragId=null; save(); }
+});
+
+// Keyboard
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){ cancelConnect(); closeModal(); }
+  if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key==='z'){ e.preventDefault(); undo(); }
+  if((e.ctrlKey||e.metaKey)&&(e.shiftKey&&e.key==='z'||e.key==='y')){ e.preventDefault(); redo(); }
+});
+
+// ═══════════════════════════════════════════
+// MEMBER CRUD
+// ═══════════════════════════════════════════
+function uid(){ return 'm'+Date.now()+'_'+Math.random().toString(36).slice(2,8); }
+
+function openAddModal(fromId=null){
+  editId=null; relParentId=fromId; curPhoto=null;
+  document.getElementById('modal-icon').textContent='👤';
+  document.getElementById('modal-title').textContent='Add Family Member';
+  document.getElementById('f-name').value='';
+  document.getElementById('f-gender').value='m';
+  document.getElementById('f-role').value=fromId?'child':'parent';
+  document.getElementById('f-bday').value='';
+  document.getElementById('f-bio').value='';
+  document.getElementById('photo-prev').style.display='none';
+  document.getElementById('photo-hint').style.display='block';
+  document.getElementById('photo-prev').src='';
+  document.getElementById('modal-mask').style.display='flex';
+  setTimeout(()=>document.getElementById('f-name').focus(),80);
+}
+function openEditModal(id){
+  const m=S.members[id]; if(!m)return;
+  editId=id; relParentId=null; curPhoto=m.photo||null;
+  document.getElementById('modal-icon').textContent='✏️';
+  document.getElementById('modal-title').textContent='Edit Member';
+  document.getElementById('f-name').value=m.name;
+  document.getElementById('f-gender').value=m.gender;
+  document.getElementById('f-role').value=m.role;
+  document.getElementById('f-bday').value=m.bday||'';
+  document.getElementById('f-bio').value=m.bio||'';
+  if(m.photo){
+    document.getElementById('photo-prev').src=m.photo;
+    document.getElementById('photo-prev').style.display='block';
+    document.getElementById('photo-hint').style.display='none';
+  } else {
+    document.getElementById('photo-prev').style.display='none';
+    document.getElementById('photo-hint').style.display='block';
+  }
+  document.getElementById('modal-mask').style.display='flex';
+}
+function closeModal(){
+  document.getElementById('modal-mask').style.display='none';
+  editId=null; relParentId=null; curPhoto=null;
+  document.getElementById('photo-file').value='';
+}
+function handleMaskClick(e){ if(e.target===document.getElementById('modal-mask')) closeModal(); }
+
+function handlePhoto(e){
+  const f=e.target.files[0]; if(!f)return;
+  const r=new FileReader();
+  r.onload=ev=>{
+    curPhoto=ev.target.result;
+    document.getElementById('photo-prev').src=curPhoto;
+    document.getElementById('photo-prev').style.display='block';
+    document.getElementById('photo-hint').style.display='none';
+  };
+  r.readAsDataURL(f);
+}
+
+function saveMember(){
+  const name=document.getElementById('f-name').value.trim();
+  if(!name){ toast('Name is required','err'); document.getElementById('f-name').focus(); return; }
+  const m={
+    name, gender:document.getElementById('f-gender').value,
+    role:document.getElementById('f-role').value,
+    bday:document.getElementById('f-bday').value,
+    bio:document.getElementById('f-bio').value.trim(),
+    photo:curPhoto
+  };
+  pushHist();
+  if(editId){
+    S.members[editId]={...S.members[editId],...m};
+    renderCard(editId);
+    toast(name+' updated','ok');
+  } else {
+    const id=uid();
+    let x,y;
+    if(relParentId&&S.members[relParentId]){
+      const p=S.members[relParentId];
+      if(m.role==='child'){
+        // Place temporarily below; respaceSiblings will adjust after mkCard
+        const spouseIds=getSpouses(relParentId);
+        const allParentX=[p.x+98,...spouseIds.map(sid=>(S.members[sid]?.x||p.x)+98)];
+        const cx=allParentX.reduce((a,b)=>a+b,0)/allParentX.length;
+        const allParentY=[p.y,...spouseIds.map(sid=>S.members[sid]?.y||p.y)];
+        x=cx-98; y=Math.max(...allParentY)+310;
+      } else if(m.role==='sibling'){
+        // Place beside relParentId at same row; respaceSiblings will adjust
+        x=p.x+260; y=p.y;
+      } else if(m.role==='parent'){
+        x=p.x+110; y=p.y-310;
+      } else {
+        // spouse: beside
+        x=p.x+260; y=p.y;
+      }
+    } else {
+      x=(viewport.clientWidth/2-vx)/vscale-98+(Math.random()-.5)*80;
+      y=(viewport.clientHeight/2-vy)/vscale-100+(Math.random()-.5)*80;
+    }
+    S.members[id]={id,...m,x,y};
+
+    if(relParentId){
+      const ts=Date.now();
+
+      if(m.role==='sibling'){
+        // Connect to the SAME parents as relParentId, not to relParentId itself
+        const sParents=findParentsOf(relParentId);
+        if(sParents.length){
+          sParents.forEach((pid,i)=>{
+            S.conns.push({id:'c'+(ts+i),from:pid,to:id,label:'child'});
+          });
+          // Also auto-connect to any spouses of those parents
+          sParents.forEach(pid=>{
+            getSpouses(pid).forEach((spouseId,i)=>{
+              const already=S.conns.find(c=>(c.from===spouseId&&c.to===id)||(c.from===id&&c.to===spouseId));
+              if(!already)
+                S.conns.push({id:'c'+(ts+100+i),from:spouseId,to:id,label:'child'});
+            });
+            respaceSiblings(pid);
+          });
+        } else {
+          // No parents found: create a sibling connection as fallback
+          S.conns.push({id:'c'+ts,from:relParentId,to:id,label:'sibling'});
+        }
+      } else {
+        // Primary connection for all other roles
+        S.conns.push({id:'c'+ts,from:relParentId,to:id,label:m.role});
+
+        // If adding a child, auto-connect to ALL spouses of the parent too
+        if(m.role==='child'){
+          getSpouses(relParentId).forEach((spouseId,i)=>{
+            const already=S.conns.find(c=>
+              (c.from===spouseId&&c.to===id)||(c.from===id&&c.to===spouseId));
+            if(!already)
+              S.conns.push({id:'c'+(ts+i+1),from:spouseId,to:id,label:'child'});
+          });
+          respaceSiblings(relParentId);
+        } else if(m.role==='spouse'){
+          // Respace siblings row when spouse is added to a child card
+          findParentsOf(relParentId).forEach(pid=>respaceSiblings(pid));
+        }
+      }
+    }
+
+    mkCard(id);
+    toast(name+' added','ok');
+    updateEmpty();
+  }
+  closeModal(); drawConns(); save(); updateUndoRedo();
+}
+
+// ── HELPERS ──────────────────────────────────
+function getSpouses(id){
+  return S.conns
+    .filter(c=>(c.label==='spouse'||c.label==='partner')&&(c.from===id||c.to===id))
+    .map(c=>c.from===id?c.to:c.from)
+    .filter(sid=>S.members[sid]);
+}
+
+function getChildIds(parentId){
+  return S.conns
+    .filter(c=>c.from===parentId&&c.label==='child')
+    .map(c=>c.to)
+    .filter(id=>S.members[id]);
+}
+
+function findParentsOf(childId){
+  return S.conns
+    .filter(c=>c.to===childId&&c.label==='child')
+    .map(c=>c.from)
+    .filter(id=>S.members[id]);
+}
+
+// Respace children of parentId, treating (child + their spouse) as a 2-card couple unit
+function respaceSiblings(parentId){
+  const CW=196,GX=60,CG=22,CYO=310;
+  const p=S.members[parentId]; if(!p)return;
+  const allChildIds=[...new Set(getChildIds(parentId))];
+  if(!allChildIds.length)return;
+  const spouseIds=getSpouses(parentId);
+  const allParentX=[p.x+98,...spouseIds.map(sid=>(S.members[sid]?.x||p.x)+98)];
+  const parentCenterX=allParentX.reduce((a,b)=>a+b,0)/allParentX.length;
+  const allParentY=[p.y,...spouseIds.map(sid=>S.members[sid]?.y||p.y)];
+  const parentBottomY=Math.max(...allParentY)+CYO;
+  // Group into couple units: each child + their first available spouse = 1 unit
+  const positioned=new Set();
+  const units=[];
+  allChildIds.forEach(cid=>{
+    if(positioned.has(cid))return;
+    positioned.add(cid);
+    const sp=getSpouses(cid).filter(sid=>S.members[sid]&&!positioned.has(sid));
+    if(sp.length){ positioned.add(sp[0]); units.push({main:cid,spouse:sp[0]}); }
+    else { units.push({main:cid,spouse:null}); }
+  });
+  const unitW=units.map(u=>u.spouse?CW+CG+CW:CW);
+  const totalW=unitW.reduce((a,b)=>a+b,0)+Math.max(0,units.length-1)*GX;
+  let curX=parentCenterX-totalW/2;
+  units.forEach((u,i)=>{
+    S.members[u.main].x=curX; S.members[u.main].y=parentBottomY;
+    const el=card(u.main);
+    if(el){el.style.left=curX+'px';el.style.top=parentBottomY+'px';}
+    if(u.spouse){
+      const sx=curX+CW+CG;
+      S.members[u.spouse].x=sx; S.members[u.spouse].y=parentBottomY;
+      const se=card(u.spouse);
+      if(se){se.style.left=sx+'px';se.style.top=parentBottomY+'px';}
+    }
+    curX+=unitW[i]+GX;
+  });
+}
+
+function deleteMember(id){
+  const m=S.members[id]; if(!m)return;
+  confirm2(`Delete ${m.name}?`,'This removes the card and all its connections.',()=>{
+    pushHist();
+    S.conns=S.conns.filter(c=>c.from!==id&&c.to!==id);
+    delete S.members[id];
+    const el=card(id); if(el)el.remove();
+    drawConns(); save(); updateEmpty(); toast(m.name+' removed','info');
+  });
+}
+
+// ═══════════════════════════════════════════
+// RENDERING
+// ═══════════════════════════════════════════
+function renderAll(){
+  document.querySelectorAll('.card').forEach(e=>e.remove());
+  svg.innerHTML='';
+  Object.keys(S.members).forEach(id=>mkCard(id));
+  drawConns();
+}
+
+function roleColor(r){ return {parent:'#3B82F6',child:'#10B981',sibling:'#8B5CF6',spouse:'#EF4444',partner:'#EF4444'}[r]||'#94A3B8'; }
+function roleLabel(r){ return {parent:'Parent',child:'Child',sibling:'Sibling',spouse:'Spouse',partner:'Spouse'}[r]||''; }
+function gClass(g){ return {m:'av-m',f:'av-f',o:'av-o'}[g]||'av-o'; }
+function gSym(g){ return {m:'♂',f:'♀',o:'⚥'}[g]||'⚥'; }
+function gPipClass(g){ return {m:'pip-m',f:'pip-f',o:'pip-o'}[g]||'pip-o'; }
+function fmtDate(s){
+  if(!s)return'';
+  try{ const d=new Date(s+'T00:00:00'); return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}); }catch(e){ return s; }
+}
+function esc(s){ if(!s)return''; return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+function cardHTML(m){
+  const init=m.name.charAt(0).toUpperCase();
+  const sym=gSym(m.gender);
+  const avContent=m.photo
+    ?`<img src="${m.photo}" alt="${esc(m.name)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`
+    :`<span class="av-init">${esc(init)}</span><span class="av-sym">${sym}</span>`;
+  const role=m.role||'parent';
+  return`<div class="card-stripe stripe-${role}"></div>
+<div class="card-avatar-wrap">
+  <div class="card-avatar ${gClass(m.gender)}">${avContent}</div>
+  <div class="gender-pip ${gPipClass(m.gender)}">${sym}</div>
+</div>
+<div class="card-body">
+  <div class="card-name">${esc(m.name)}</div>
+  <span class="role-badge badge-${role}">${roleLabel(role)}</span>
+  ${m.bday?`<div class="card-bday">🎂 ${fmtDate(m.bday)}</div>`:''}
+  ${m.bio?`<div class="card-bio">${esc(m.bio)}</div>`:''}
+</div>
+<div class="card-actions">
+  <button class="ca-btn ca-edit" onclick="openEditModal('${m.id}')">Edit</button>
+  <button class="ca-btn ca-add"  onclick="openAddModal('${m.id}')">+ Add</button>
+  <button class="ca-btn ca-link" onclick="startConnect('${m.id}')">Link</button>
+  <button class="ca-btn ca-del"  onclick="deleteMember('${m.id}')">Del</button>
+</div>`;
+}
+
+function mkCard(id){
+  const m=S.members[id];
+  const el=document.createElement('div');
+  el.className='card'; el.id='card-'+id; el.dataset.id=id;
+  el.style.left=m.x+'px'; el.style.top=m.y+'px';
+  el.innerHTML=cardHTML(m);
+  bindCardEvents(el,id);
+  world.appendChild(el);
+}
+function renderCard(id){
+  const m=S.members[id]; const el=card(id); if(!el||!m)return;
+  el.innerHTML=cardHTML(m);
+  el.style.left=m.x+'px'; el.style.top=m.y+'px';
+  bindCardEvents(el,id);
+}
+function card(id){ return document.getElementById('card-'+id); }
+
+function bindCardEvents(el,id){
+  el.addEventListener('mousedown',e=>{
+    if(e.target.classList.contains('ca-btn'))return;
+    if(mode==='connecting'){
+      if(id!==connSrc) completeConnect(id);
+      return;
+    }
+    e.stopPropagation();
+    dragId=id;
+    dragRef={mx:e.clientX,my:e.clientY,cx:S.members[id].x,cy:S.members[id].y};
+  });
+  el.addEventListener('mouseenter',()=>{
+    if(mode==='connecting'&&id!==connSrc) el.classList.add('tgt-hover');
+  });
+  el.addEventListener('mouseleave',()=>el.classList.remove('tgt-hover'));
+}
+
+// ═══════════════════════════════════════════
+// CONNECTIONS
+// ═══════════════════════════════════════════
+const CONN_COLORS={parent:'#3B82F6',child:'#10B981',sibling:'#8B5CF6',spouse:'#EF4444',partner:'#EF4444'};
+
+function appendLine(svgEl,ns,x1,y1,x2,y2,col,sw){
+  const l=document.createElementNS(ns,'line');
+  l.setAttribute('x1',x1);l.setAttribute('y1',y1);
+  l.setAttribute('x2',x2);l.setAttribute('y2',y2);
+  l.setAttribute('stroke',col);l.setAttribute('stroke-width',sw);
+  l.setAttribute('opacity','0.8');
+  svgEl.appendChild(l);
+}
+
+function addArrowDown(svgEl,ns,x,y,col){
+  const p=document.createElementNS(ns,'polygon');
+  p.setAttribute('points',`${x},${y} ${x-5},${y-9} ${x+5},${y-9}`);
+  p.setAttribute('fill',col);p.setAttribute('opacity','0.8');
+  svgEl.appendChild(p);
+}
+
+function renderConnections(svgEl,ox,oy,interactive){
+  const ns='http://www.w3.org/2000/svg';
+  const CW=196,CH=252;
+
+  // 1. Spouse / partner — dashed S-curve
+  const drawnSp=new Set();
+  S.conns.forEach(c=>{
+    if(c.label!=='spouse'&&c.label!=='partner')return;
+    const key=[c.from,c.to].sort().join('|');
+    if(drawnSp.has(key))return; drawnSp.add(key);
+    const a=S.members[c.from],b=S.members[c.to]; if(!a||!b)return;
+    const ax=(a.x<b.x?a.x+CW:a.x)-ox, ay=a.y-oy+CH/2;
+    const bx=(a.x<b.x?b.x:b.x+CW)-ox, by=b.y-oy+CH/2;
+    const cp1=ax+(bx-ax)*.4, cp2=ax+(bx-ax)*.6;
+    const path=document.createElementNS(ns,'path');
+    path.setAttribute('d',`M${ax},${ay} C${cp1},${ay} ${cp2},${by} ${bx},${by}`);
+    path.setAttribute('stroke','#EF4444');path.setAttribute('stroke-width','2');
+    path.setAttribute('fill','none');path.setAttribute('opacity','0.8');
+    path.setAttribute('stroke-dasharray','7,4');
+    if(interactive){
+      path.style.pointerEvents='stroke';path.style.cursor='pointer';
+      path.dataset.cid=c.id;
+      path.addEventListener('click',e=>{e.stopPropagation();showConnMenu(e,c.id);});
+    }
+    svgEl.appendChild(path);
+  });
+
+  // 2. Parent→child: T-bracket routing — no crossing lines
+  // Build childToParents map from 'child'-labelled connections
+  const cTP={};
+  S.conns.forEach(c=>{
+    if(c.label!=='child')return;
+    if(!S.members[c.from]||!S.members[c.to])return;
+    if(!cTP[c.to])cTP[c.to]=[];
+    if(!cTP[c.to].includes(c.from))cTP[c.to].push(c.from);
+  });
+  // Group children by their shared parent-set
+  const fGroups={};
+  Object.entries(cTP).forEach(([cid,pids])=>{
+    const key=[...pids].sort().join('|');
+    if(!fGroups[key])fGroups[key]={parents:pids,children:[]};
+    fGroups[key].children.push(cid);
+  });
+  // Measure actual card height: use live DOM when available, estimate from content for export
+  const cardH=m=>{
+    const el=document.getElementById('card-'+m.id);
+    if(el) return el.offsetHeight;
+    let h=165; if(m.bday) h+=15; if(m.bio) h+=28; return h;
+  };
+
+  // Draw one T-bracket per family group
+  Object.values(fGroups).forEach(({parents,children})=>{
+    const pMs=parents.map(id=>S.members[id]).filter(Boolean);
+    const cMs=children.map(id=>S.members[id]).filter(Boolean);
+    if(!pMs.length||!cMs.length)return;
+    const col='#10B981';
+    // Stem drops from midpoint between all parent card-centres
+    const midX=pMs.reduce((s,m)=>s+m.x+CW/2,0)/pMs.length-ox;
+    const parBotY=Math.max(...pMs.map(m=>m.y+cardH(m)))-oy;
+    const chdTopY=Math.min(...cMs.map(c=>c.y))-oy;
+    const barY=Math.round((parBotY+chdTopY)/2);
+    appendLine(svgEl,ns,midX,parBotY,midX,barY,col,2.5);
+    const sortedC=[...cMs].sort((a,b)=>a.x-b.x);
+    if(sortedC.length===1){
+      const cx=sortedC[0].x-ox+CW/2, cy=sortedC[0].y-oy;
+      if(Math.abs(cx-midX)>1) appendLine(svgEl,ns,midX,barY,cx,barY,col,2.5);
+      appendLine(svgEl,ns,cx,barY,cx,cy,col,2.5);
+      addArrowDown(svgEl,ns,cx,cy,col);
+    } else {
+      const lx=sortedC[0].x-ox+CW/2, rx=sortedC[sortedC.length-1].x-ox+CW/2;
+      appendLine(svgEl,ns,lx,barY,rx,barY,col,2.5);
+      sortedC.forEach(c=>{
+        const cx=c.x-ox+CW/2, cy=c.y-oy;
+        appendLine(svgEl,ns,cx,barY,cx,cy,col,2.5);
+        addArrowDown(svgEl,ns,cx,cy,col);
+      });
+    }
+  });
+
+  // 3. Sibling / parent-role and other connections — simple curves
+  S.conns.forEach(c=>{
+    const lbl=c.label;
+    if(lbl==='child'||lbl==='spouse'||lbl==='partner')return;
+    const a=S.members[c.from],b=S.members[c.to]; if(!a||!b)return;
+    const col=CONN_COLORS[lbl]||'#94A3B8';
+    const ax=a.x-ox+CW/2, ay=a.y-oy+CH/2;
+    const bx=b.x-ox+CW/2, by=b.y-oy+CH/2;
+    const cpx=(ax+bx)/2;
+    const cpy=lbl==='sibling'?Math.min(ay,by)-40:(ay+by)/2-Math.abs(bx-ax)*.15;
+    const path=document.createElementNS(ns,'path');
+    path.setAttribute('d',`M${ax},${ay} Q${cpx},${cpy} ${bx},${by}`);
+    path.setAttribute('stroke',col);path.setAttribute('stroke-width','2');
+    path.setAttribute('fill','none');path.setAttribute('opacity','0.8');
+    if(lbl==='sibling') path.setAttribute('stroke-dasharray','5,3');
+    if(interactive){
+      path.style.pointerEvents='stroke';path.style.cursor='pointer';
+      path.dataset.cid=c.id;
+      path.addEventListener('click',e=>{e.stopPropagation();showConnMenu(e,c.id);});
+    }
+    svgEl.appendChild(path);
+  });
+}
+
+function drawConns(){
+  svg.innerHTML='';
+  renderConnections(svg,0,0,true);
+}
+
+function startConnect(fromId){
+  connSrc=fromId; mode='connecting';
+  document.getElementById('conn-banner').style.display='block';
+  viewport.classList.add('connecting');
+  const el=card(fromId); if(el)el.classList.add('src');
+}
+function completeConnect(toId){
+  if(!connSrc||connSrc===toId){ cancelConnect(); return; }
+  const dup=S.conns.find(c=>(c.from===connSrc&&c.to===toId)||(c.from===toId&&c.to===connSrc));
+  if(dup){ toast('Already connected','info'); cancelConnect(); return; }
+  pushHist();
+  const newLabel=S.members[toId].role;
+  S.conns.push({id:'c'+Date.now(),from:connSrc,to:toId,label:newLabel});
+  // When two children of the same parent are linked as spouses, respace that row
+  if(newLabel==='spouse'||newLabel==='partner'){
+    [...new Set([...findParentsOf(connSrc),...findParentsOf(toId)])]
+      .forEach(pid=>respaceSiblings(pid));
+  }
+  drawConns(); save(); toast('Connection created','ok');
+  cancelConnect();
+}
+function cancelConnect(){
+  if(connSrc){ const el=card(connSrc); if(el)el.classList.remove('src'); }
+  connSrc=null; mode='normal';
+  document.getElementById('conn-banner').style.display='none';
+  viewport.classList.remove('connecting');
+  document.querySelectorAll('.tgt-hover').forEach(e=>e.classList.remove('tgt-hover'));
+}
+function showConnMenu(e,cid){
+  document.querySelectorAll('.cmenu').forEach(m=>m.remove());
+  const menu=document.createElement('div');
+  menu.className='cmenu';
+  menu.style.left=e.clientX+'px'; menu.style.top=e.clientY+'px';
+  menu.innerHTML=`
+    <div class="cmenu-item danger" onclick="removeConn('${cid}')">🗑 Remove Connection</div>
+    <div class="cmenu-item" onclick="this.closest('.cmenu').remove()">Cancel</div>`;
+  document.body.appendChild(menu);
+  setTimeout(()=>document.addEventListener('click',()=>menu.remove(),{once:true}),50);
+}
+function removeConn(cid){
+  document.querySelectorAll('.cmenu').forEach(m=>m.remove());
+  pushHist();
+  S.conns=S.conns.filter(c=>c.id!==cid);
+  drawConns(); save(); toast('Connection removed','info');
+}
+
+// ═══════════════════════════════════════════
+// UNDO / REDO
+// ═══════════════════════════════════════════
+function snap(){ return JSON.parse(JSON.stringify(S)); }
+function pushHist(){
+  hist=hist.slice(0,hIdx+1);
+  hist.push(snap());
+  if(hist.length>60) hist.shift();
+  hIdx=hist.length-1;
+  updateUndoRedo();
+}
+function undo(){
+  if(hIdx<0)return;
+  const s=hist[hIdx--];
+  S=JSON.parse(JSON.stringify(s));
+  renderAll(); save(); updateUndoRedo(); updateEmpty();
+}
+function redo(){
+  if(hIdx>=hist.length-1)return;
+  hIdx++;
+  S=JSON.parse(JSON.stringify(hist[hIdx]));
+  renderAll(); save(); updateUndoRedo(); updateEmpty();
+}
+function updateUndoRedo(){
+  document.getElementById('undo-btn').disabled=hIdx<0;
+  document.getElementById('redo-btn').disabled=hIdx>=hist.length-1;
+}
+
+// ═══════════════════════════════════════════
+// AUTO LAYOUT ENGINE
+// ═══════════════════════════════════════════
+function autoLayout(){
+  const ids=Object.keys(S.members);
+  if(!ids.length){ toast('Add some members first!','err'); return; }
+  pushHist();
+
+  const CARD_W=196, GAP_X=64, CARD_H=252, GAP_Y=110;
+
+  // Build directed parent→child and partner maps from connections
+  const childrenOf={}, parentsOf={}, partnerOf={};
+  ids.forEach(id=>{ childrenOf[id]=[]; parentsOf[id]=[]; partnerOf[id]=[]; });
+
+  S.conns.forEach(({from,to,label})=>{
+    if(!ids.includes(from)||!ids.includes(to))return;
+    if(label==='child'){
+      if(!childrenOf[from].includes(to)) childrenOf[from].push(to);
+      if(!parentsOf[to].includes(from))  parentsOf[to].push(from);
+    } else if(label==='parent'){
+      if(!childrenOf[to].includes(from)) childrenOf[to].push(from);
+      if(!parentsOf[from].includes(to))  parentsOf[from].push(to);
+    } else if(label==='spouse'||label==='partner'){
+      if(!partnerOf[from].includes(to)) partnerOf[from].push(to);
+      if(!partnerOf[to].includes(from)) partnerOf[to].push(from);
+    }
+  });
+
+  // BFS from roots (nodes with no parents) to assign generation depth
+  const gen={};
+  const roots=ids.filter(id=>parentsOf[id].length===0);
+  if(!roots.length) roots.push(ids[0]);
+
+  const queue=[];
+  roots.forEach(id=>{ gen[id]=0; queue.push(id); });
+  const visited=new Set(roots);
+
+  while(queue.length){
+    const id=queue.shift();
+    // Children go one generation down
+    childrenOf[id].forEach(cid=>{
+      const ng=gen[id]+1;
+      if(!visited.has(cid)||ng>gen[cid]){ gen[cid]=ng; }
+      if(!visited.has(cid)){ visited.add(cid); queue.push(cid); }
+    });
+    // Partners stay at same generation
+    partnerOf[id].forEach(pid=>{
+      if(!visited.has(pid)){ gen[pid]=gen[id]; visited.add(pid); queue.push(pid); }
+    });
+  }
+  // Any disconnected nodes default to gen 0
+  ids.forEach(id=>{ if(gen[id]==null) gen[id]=0; });
+
+  // Spouses with no parents start at gen 0 via BFS roots, but must share their partner's generation.
+  // Run a pass lifting each spouse to max(gen[a], gen[b]).
+  ids.forEach(id=>{
+    partnerOf[id].forEach(pid=>{
+      const maxG=Math.max(gen[id],gen[pid]);
+      gen[id]=maxG; gen[pid]=maxG;
+    });
+  });
+
+  // Normalize so minimum generation = 0
+  const minG=Math.min(...ids.map(id=>gen[id]));
+  ids.forEach(id=>gen[id]-=minG);
+
+  // Group by generation
+  const byGen={};
+  ids.forEach(id=>{ const g=gen[id]; if(!byGen[g])byGen[g]=[]; byGen[g].push(id); });
+  const genNums=Object.keys(byGen).map(Number).sort((a,b)=>a-b);
+
+  // Within each generation, sort so partners sit adjacent
+  genNums.forEach(g=>{
+    const gIds=byGen[g];
+    const seen=new Set(), ordered=[];
+    gIds.forEach(id=>{
+      if(seen.has(id))return;
+      seen.add(id); ordered.push(id);
+      partnerOf[id].forEach(pid=>{
+        if(gIds.includes(pid)&&!seen.has(pid)){ seen.add(pid); ordered.push(pid); }
+      });
+    });
+    byGen[g]=ordered;
+  });
+
+  // Build couple units per generation and measure row widths
+  // Couple unit: (main card + partner card) uses smaller inner gap CG; inter-unit gap is GAP_X.
+  const CG=22;
+  const genUnits={};
+  genNums.forEach(g=>{
+    const gIds=byGen[g], pos=new Set(), units=[];
+    gIds.forEach(id=>{
+      if(pos.has(id))return; pos.add(id);
+      const p=partnerOf[id].find(pid=>gIds.includes(pid)&&!pos.has(pid));
+      if(p){ pos.add(p); units.push({main:id,partner:p}); }
+      else { units.push({main:id,partner:null}); }
+    });
+    genUnits[g]=units;
+  });
+  const rowWidths={};
+  genNums.forEach(g=>{
+    const uw=genUnits[g].map(u=>u.partner?CARD_W+CG+CARD_W:CARD_W);
+    rowWidths[g]=uw.reduce((a,b)=>a+b,0)+Math.max(0,genUnits[g].length-1)*GAP_X;
+  });
+  const treeW=Math.max(...Object.values(rowWidths));
+
+  // Assign positions — couple units get closer inner spacing, inter-unit spacing stays GAP_X
+  genNums.forEach(g=>{
+    const units=genUnits[g];
+    const startX=(treeW-rowWidths[g])/2;
+    const y=g*(CARD_H+GAP_Y);
+    let curX=startX;
+    units.forEach(u=>{
+      S.members[u.main].x=curX; S.members[u.main].y=y;
+      if(u.partner){
+        S.members[u.partner].x=curX+CARD_W+CG; S.members[u.partner].y=y;
+      }
+      curX+=(u.partner?CARD_W+CG+CARD_W:CARD_W)+GAP_X;
+    });
+  });
+
+  // Center the whole tree in the current viewport
+  const allX=ids.map(id=>S.members[id].x);
+  const allY=ids.map(id=>S.members[id].y);
+  const treeLeft=Math.min(...allX), treeTop=Math.min(...allY);
+  const treeTotalW=Math.max(...allX)+CARD_W-treeLeft;
+  const treeTotalH=Math.max(...allY)+CARD_H-treeTop;
+  const vpCx=(viewport.clientWidth/2-vx)/vscale;
+  const vpCy=(viewport.clientHeight/2-vy)/vscale;
+  const shiftX=vpCx-treeLeft-treeTotalW/2;
+  const shiftY=vpCy-treeTop-treeTotalH/2;
+
+  ids.forEach(id=>{ S.members[id].x+=shiftX; S.members[id].y+=shiftY; });
+
+  renderAll(); save();
+  toast('Tree arranged by generation','ok');
+}
+
+// ═══════════════════════════════════════════
+// EXPORT  (transform-free offscreen clone)
+// ═══════════════════════════════════════════
+const ROLE_HEX={parent:'#3B82F6',child:'#10B981',sibling:'#8B5CF6',spouse:'#EF4444',partner:'#EF4444'};
+const GENDER_GRAD={
+  m:'linear-gradient(135deg,#3B82F6,#1D4ED8)',
+  f:'linear-gradient(135deg,#EC4899,#BE185D)',
+  o:'linear-gradient(135deg,#8B5CF6,#6D28D9)'
+};
+const GENDER_PIP_COL={m:'#3B82F6',f:'#EC4899',o:'#8B5CF6'};
+
+async function buildExportDOM(){
+  const ids=Object.keys(S.members);
+  if(!ids.length){ toast('Add some members first!','err'); return null; }
+
+  const PAD=80;
+  let mn={x:Infinity,y:Infinity}, mx={x:-Infinity,y:-Infinity};
+  ids.forEach(id=>{
+    const m=S.members[id];
+    mn.x=Math.min(mn.x,m.x); mn.y=Math.min(mn.y,m.y);
+    mx.x=Math.max(mx.x,m.x+196); mx.y=Math.max(mx.y,m.y+260);
+  });
+  const W=mx.x-mn.x+PAD*2, H=mx.y-mn.y+PAD*2;
+  const ox=mn.x-PAD, oy=mn.y-PAD;  // world-to-export offset
+
+  // Wrapper: positioned off-screen, no transforms
+  const wrap=document.createElement('div');
+  wrap.style.cssText=`position:fixed;left:-9999px;top:0;width:${W}px;height:${H}px;`+
+    `background:#F1F5F9;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;`;
+
+  // Dot-grid background
+  const bg=document.createElement('div');
+  bg.style.cssText=`position:absolute;inset:0;`+
+    `background-image:radial-gradient(circle,#CBD5E1 1.2px,transparent 1.2px);background-size:28px 28px;`;
+  wrap.appendChild(bg);
+
+  // SVG connections — inline colours, no CSS vars
+  const svgNS='http://www.w3.org/2000/svg';
+  const svgEl=document.createElementNS(svgNS,'svg');
+  svgEl.setAttribute('xmlns',svgNS);
+  svgEl.setAttribute('width',W); svgEl.setAttribute('height',H);
+  svgEl.style.cssText=`position:absolute;top:0;left:0;overflow:visible;`;
+
+  renderConnections(svgEl,ox,oy,false);
+  wrap.appendChild(svgEl);
+
+  // Card clones — all styles inlined, no CSS class dependencies
+  ids.forEach(id=>{
+    const m=S.members[id];
+    const role=m.role||'parent';
+    const col=ROLE_HEX[role]||'#94A3B8';
+    const avBg=GENDER_GRAD[m.gender]||GENDER_GRAD.o;
+    const pipCol=GENDER_PIP_COL[m.gender]||'#8B5CF6';
+    const init=m.name.charAt(0).toUpperCase();
+    const sym=gSym(m.gender);
+
+    const avInner=m.photo
+      ?`<img src="${m.photo}" style="width:62px;height:62px;border-radius:50%;object-fit:cover;display:block;">`
+      :`<div style="width:62px;height:62px;border-radius:50%;background:${avBg};display:flex;flex-direction:column;`+
+       `align-items:center;justify-content:center;gap:1px;color:#fff;">`+
+       `<span style="font-size:21px;font-weight:700;line-height:1;">${esc(init)}</span>`+
+       `<span style="font-size:12px;line-height:1;opacity:.92;">${sym}</span></div>`;
+
+    const bdayHtml=m.bday
+      ?`<div style="font-size:10px;color:#94A3B8;margin-bottom:3px;">🎂 ${fmtDate(m.bday)}</div>`:'';
+    const bioHtml=m.bio
+      ?`<div style="font-size:10px;color:#64748B;max-height:32px;overflow:hidden;text-align:left;">${esc(m.bio)}</div>`:'';
+
+    const cardDiv=document.createElement('div');
+    cardDiv.style.cssText=`position:absolute;left:${m.x-ox}px;top:${m.y-oy}px;width:196px;`+
+      `background:#fff;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.1);overflow:hidden;`;
+    cardDiv.innerHTML=
+      `<div style="height:7px;background:${col};border-radius:9px 9px 0 0;"></div>`+
+      `<div style="position:relative;display:flex;justify-content:center;padding:10px 0 2px;">`+
+        avInner+
+        `<div style="position:absolute;bottom:-1px;right:calc(50% - 38px);width:17px;height:17px;`+
+        `border-radius:50%;background:${pipCol};border:2.5px solid #fff;`+
+        `display:flex;align-items:center;justify-content:center;font-size:9px;color:#fff;font-weight:700;">${sym}</div>`+
+      `</div>`+
+      `<div style="text-align:center;padding:2px 11px 12px;">`+
+        `<div style="font-size:14px;font-weight:700;color:#0F172A;margin-bottom:4px;word-break:break-word;">${esc(m.name)}</div>`+
+        `<span style="display:inline-block;padding:2px 9px;border-radius:20px;font-size:10px;font-weight:700;color:#fff;background:${col};margin-bottom:4px;">${roleLabel(role)}</span>`+
+        bdayHtml+bioHtml+
+      `</div>`;
+    wrap.appendChild(cardDiv);
+  });
+
+  document.body.appendChild(wrap);
+
+  // Wait for all images inside wrap to load
+  const imgs=[...wrap.querySelectorAll('img')];
+  await Promise.all(imgs.map(img=>
+    img.complete
+      ? Promise.resolve()
+      : new Promise(res=>{ img.onload=res; img.onerror=res; setTimeout(res,4000); })
+  ));
+  // Extra frame so browser paints
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+
+  let canvas=null;
+  try{
+    canvas=await window.html2canvas(wrap,{
+      width:W, height:H, scale:2,
+      backgroundColor:'#F1F5F9',
+      useCORS:true, allowTaint:true, logging:false
+    });
+  } finally {
+    document.body.removeChild(wrap);
+  }
+  return canvas;
+}
+
+async function exportPNG(){
+  toast('Generating PNG…','info');
+  const cvs=await buildExportDOM();
+  if(!cvs)return;
+  const a=document.createElement('a');
+  a.download='family-tree.png'; a.href=cvs.toDataURL('image/png'); a.click();
+  toast('PNG saved!','ok');
+}
+async function exportPDF(){
+  toast('Generating PDF…','info');
+  const cvs=await buildExportDOM();
+  if(!cvs)return;
+  try{
+    const {jsPDF}=window.jspdf;
+    const W=cvs.width/2, H=cvs.height/2;
+    const pdf=new jsPDF({orientation:W>H?'landscape':'portrait',unit:'px',format:[W,H]});
+    pdf.addImage(cvs.toDataURL('image/png'),'PNG',0,0,W,H);
+    pdf.save('family-tree.pdf');
+    toast('PDF saved!','ok');
+  }catch(e){ toast('PDF export failed','err'); console.error(e); }
+}
+
+// ═══════════════════════════════════════════
+// UTILITIES
+// ═══════════════════════════════════════════
+function confirmClear(){
+  if(!Object.keys(S.members).length)return;
+  confirm2('Clear entire tree?','All cards and connections will be deleted.',()=>{
+    pushHist(); S.members={}; S.conns=[];
+    renderAll(); save(); updateEmpty(); toast('Tree cleared','info');
+  });
+}
+
+function updateEmpty(){
+  const el=document.getElementById('empty');
+  el.style.opacity=Object.keys(S.members).length?'0':'1';
+  el.style.pointerEvents='none';
+}
+
+function toast(msg,type='info'){
+  const c=document.getElementById('toasts');
+  const t=document.createElement('div');
+  t.className='toast '+type; t.textContent=msg;
+  c.appendChild(t);
+  setTimeout(()=>t.remove(),3200);
+}
+
+function confirm2(title,msg,onOk){
+  const mask=document.createElement('div');
+  mask.className='confirm-mask';
+  mask.innerHTML=`<div class="confirm-box">
+    <h3>${esc(title)}</h3><p>${esc(msg)}</p>
+    <div class="confirm-ft">
+      <button class="btn-cancel" onclick="this.closest('.confirm-mask').remove()">Cancel</button>
+      <button class="btn btn-danger" id="ok-btn">Delete</button>
+    </div>
+  </div>`;
+  document.body.appendChild(mask);
+  mask.querySelector('#ok-btn').addEventListener('click',()=>{ mask.remove(); onOk(); });
+}
+
+function closeWelcome(){ document.getElementById('welcome').style.display='none'; }
+</script>
+</body>
+</html>
